@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>图片压缩 & 格式转换</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;background:#0f172a;color:#e2e8f0;min-height:100vh;display:flex;justify-content:center;padding:32px 16px}
+.box{width:100%;max-width:720px}
+h1{font-size:26px;background:linear-gradient(135deg,#22c55e,#3b82f6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:4px}
+.sub{color:#94a3b8;font-size:14px;margin-bottom:24px}
+.dropzone{border:2px dashed #334155;border-radius:16px;padding:48px 24px;text-align:center;cursor:pointer;transition:all .2s;background:#1e293b;margin-bottom:20px}
+.dropzone:hover,.dropzone.drag{border-color:#22c55e;background:#0f1f16}
+.dropzone .icon{font-size:48px;margin-bottom:12px}
+.dropzone .hint{color:#94a3b8;font-size:14px}
+.dropzone .hint b{color:#22c55e}
+.controls{background:#1e293b;border-radius:16px;padding:20px;margin-bottom:20px;display:none}
+.controls.show{display:block}
+.row{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.row:last-child{margin-bottom:0}
+.row label{color:#94a3b8;font-size:13px;min-width:60px}
+.row input[type=range]{flex:1;min-width:100px;accent-color:#22c55e}
+.row select{padding:8px 12px;border-radius:8px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:14px}
+.row .val{color:#22c55e;font-weight:600;font-size:14px;min-width:45px;text-align:right}
+.preview{display:none;gap:16px;margin-bottom:20px}
+.preview.show{display:grid;grid-template-columns:1fr 1fr}
+@media(max-width:600px){.preview.show{grid-template-columns:1fr}}
+.preview-card{background:#1e293b;border-radius:16px;padding:16px;text-align:center}
+.preview-card h4{color:#94a3b8;font-size:13px;margin-bottom:10px}
+.preview-card img{max-width:100%;max-height:280px;border-radius:8px;object-fit:contain}
+.preview-card .size{color:#22c55e;font-size:20px;font-weight:700;margin-top:8px}
+.preview-card .size.before{color:#ef4444}.preview-card .size.after{color:#22c55e}
+.btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btn{padding:11px 22px;border-radius:10px;border:none;font-size:15px;font-weight:600;cursor:pointer;transition:transform .12s}
+.btn:hover{transform:scale(1.03)}.btn:active{transform:scale(.97)}
+.btn-primary{background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff}
+.btn-secondary{background:#334155;color:#e2e8f0}
+.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff}
+.batch-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.batch-item{background:#334155;padding:4px 10px;border-radius:6px;font-size:12px;display:flex;align-items:center;gap:6px}
+.batch-item .remove{cursor:pointer;color:#ef4444;font-weight:700}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>🖼️ 图片压缩 & 格式转换</h1>
+  <p class="sub">本地处理，不上传服务器 · 支持 JPG / PNG / WebP / AVIF</p>
+
+  <div class="dropzone" id="dropzone">
+    <div class="icon">📁</div>
+    <div class="hint">拖拽图片到此处，或 <b>点击选择文件</b></div>
+    <input type="file" id="fileInput" accept="image/*" multiple hidden>
+  </div>
+
+  <div class="controls" id="controls">
+    <div class="row">
+      <label>压缩质量</label>
+      <input type="range" id="quality" min="10" max="100" value="75" step="1">
+      <span class="val" id="qualityVal">75%</span>
+    </div>
+    <div class="row">
+      <label>输出格式</label>
+      <select id="format">
+        <option value="image/jpeg">JPEG</option>
+        <option value="image/png">PNG</option>
+        <option value="image/webp" selected>WebP</option>
+        <option value="image/avif">AVIF</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>最大宽度</label>
+      <input type="range" id="maxW" min="200" max="4000" value="1920" step="10">
+      <span class="val" id="maxWVal">1920px</span>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="compressAll()">🔧 压缩全部</button>
+      <button class="btn btn-secondary" onclick="resetAll()">↺ 清空</button>
+    </div>
+  </div>
+
+  <div class="preview" id="preview"></div>
+  <div class="batch-list" id="batchList"></div>
+</div>
+
+<script>
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const controls = document.getElementById('controls');
+const preview = document.getElementById('preview');
+const batchList = document.getElementById('batchList');
+const qualityEl = document.getElementById('quality');
+const formatEl = document.getElementById('format');
+const maxWEl = document.getElementById('maxW');
+
+let files = [];
+let results = []; // { name, originalSize, compressedBlob, compressedSize, format }
+
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
+fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+qualityEl.addEventListener('input', () => document.getElementById('qualityVal').textContent = qualityEl.value + '%');
+maxWEl.addEventListener('input', () => document.getElementById('maxWVal').textContent = maxWEl.value + 'px');
+
+function handleFiles(fileList) {
+  for (const f of fileList) {
+    if (!f.type.startsWith('image/')) continue;
+    if (!files.find(x => x.name === f.name && x.size === f.size)) files.push(f);
+  }
+  updateUI();
+}
+
+function updateUI() {
+  if (files.length === 0) {
+    controls.classList.remove('show');
+    preview.classList.remove('show');
+    batchList.innerHTML = '';
+    return;
+  }
+  controls.classList.add('show');
+  batchList.innerHTML = files.map((f,i) => `
+    <span class="batch-item">${f.name} (${fmtSize(f.size)})
+      <span class="remove" onclick="files.splice(${i},1);updateUI()">✕</span>
+    </span>`).join('');
+}
+
+function fmtSize(b) {
+  if (b >= 1e6) return (b/1e6).toFixed(2)+'MB';
+  if (b >= 1e3) return (b/1e3).toFixed(1)+'KB';
+  return b+'B';
+}
+
+async function compressAll() {
+  if (files.length === 0) return;
+  results = [];
+  const quality = qualityEl.value / 100;
+  const format = formatEl.value;
+  const maxW = parseInt(maxWEl.value);
+  // AVIF quality is different
+  const avifQuality = Math.round(quality * 63);
+
+  preview.classList.add('show');
+  preview.innerHTML = '';
+
+  for (const file of files) {
+    try {
+      const bmp = await createImageBitmap(file);
+      let w = bmp.width, h = bmp.height;
+      if (w > maxW) { h = Math.round(h * maxW / w); w = maxW; }
+
+      const canvas = Object.assign(document.createElement('canvas'), {width: w, height: h});
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bmp, 0, 0, w, h);
+      bmp.close();
+
+      const blob = await new Promise(resolve => {
+        if (format === 'image/avif') {
+          canvas.toBlob(resolve, 'image/avif', avifQuality / 63);
+        } else {
+          canvas.toBlob(resolve, format, quality);
+        }
+      });
+
+      const url = URL.createObjectURL(blob);
+      const origUrl = URL.createObjectURL(file);
+      const saved = file.size - blob.size;
+      const pct = file.size > 0 ? Math.round(saved / file.size * 100) : 0;
+
+      results.push({
+        name: file.name.replace(/\.[^.]+$/, '') + '.' + format.split('/')[1],
+        originalSize: file.size,
+        compressedBlob: blob,
+        compressedSize: blob.size,
+        format,
+        url,
+        origUrl,
+        saved,
+        pct,
+      });
+
+      preview.innerHTML += `
+        <div class="preview-card">
+          <h4>📥 原图 ${fmtSize(file.size)}</h4>
+          <img src="${origUrl}" alt="原图">
+        </div>
+        <div class="preview-card">
+          <h4>📤 压缩后 ${fmtSize(blob.size)}</h4>
+          <img src="${url}" alt="压缩后">
+          <div class="size after">-${pct}% (省${fmtSize(saved)})</div>
+          <button class="btn btn-primary" style="margin-top:10px" onclick="downloadOne('${results.length-1}')">⬇ 下载</button>
+        </div>`;
+    } catch (err) {
+      preview.innerHTML += `<div class="preview-card"><h4 style="color:#ef4444">❌ ${file.name}: ${err.message}</h4></div>`;
+    }
+  }
+
+  if (results.length > 1) {
+    const totalSaved = results.reduce((s,r) => s + r.saved, 0);
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary';
+    btn.textContent = '⬇ 打包下载全部';
+    btn.style.marginTop = '10px';
+    btn.onclick = downloadAll;
+    preview.appendChild(btn);
+
+    const info = document.createElement('div');
+    info.style.cssText = 'color:#22c55e;margin-top:8px;font-size:14px';
+    info.textContent = `全部压缩完成！共节省 ${fmtSize(totalSaved)}`;
+    preview.appendChild(info);
+  }
+}
+
+function downloadOne(idx) {
+  const r = results[idx];
+  downloadBlob(r.compressedBlob, r.name);
+}
+
+function downloadAll() {
+  // Download individually (no JSZip dependency)
+  for (const r of results) downloadBlob(r.compressedBlob, r.name);
+}
+
+function downloadBlob(blob, name) {
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: name});
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function resetAll() {
+  files = []; results = [];
+  updateUI();
+  preview.innerHTML = '';
+  preview.classList.remove('show');
+  fileInput.value = '';
+}
+</script>
+</body>
+</html>
